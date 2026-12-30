@@ -1,0 +1,94 @@
+# Bring the host to the state of vars/main.yml. Safe to run again.
+- name: Not in check mode
+  ansible.builtin.assert:
+    that: not ansible_check_mode
+    fail_msg: "Use playbooks/check.yml to see what would change."
+    quiet: true
+
+- name: Detect
+  ansible.builtin.import_tasks: detect.yml
+
+- name: Read
+  ansible.builtin.import_tasks: read.yml
+
+- name: Root needs an SSH key before password logins are turned off
+  ansible.builtin.assert:
+    that: ph_state.rootkeys | int > 0
+    fail_msg: "No key in /root/.ssh/authorized_keys. Add yours first."
+    quiet: true
+
+- name: "package"
+  ansible.builtin.apt:
+    name: "{{ item }}"
+    state: present
+    install_recommends: false
+    fail_on_autoremove: true   # never remove a Proxmox package
+    update_cache: true
+    cache_valid_time: 3600
+  loop: "{{ ph_packages | difference(ph_installed) }}"
+  tags: [ph_item]
+
+- name: Folder for the password quality settings
+  ansible.builtin.file:
+    path: /etc/security/pwquality.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: "file"
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.path }}"
+    owner: root
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode | default('0644') }}"
+  loop: "{{ ph_files_all | rejectattr('src', 'equalto', 'sshd.conf.j2') | list }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: ph_written
+  tags: [ph_item]
+
+- name: "mode"
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop: "{{ ph_modes }}"
+  loop_control:
+    label: "{{ item.path }} {{ item.mode }}"
+  tags: [ph_item]
+
+- name: SSH and login
+  ansible.builtin.import_tasks: login.yml
+
+- name: "sysctl"
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      now() { sysctl -e {{ ph_sysctl_all.keys() | join(' ') }}; }
+      before=$(now)
+      sysctl -e -q -p /etc/sysctl.d/60-hardening.conf
+      [ "$before" = "$(now)" ] || echo changed
+  register: ph_sysctl_res
+  changed_when: "'changed' in ph_sysctl_res.stdout_lines"
+  tags: [ph_item]
+
+- name: "service"
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: "{{ ph_units_active }}"
+  tags: [ph_item]
+
+- name: "fail2ban settings loaded"
+  ansible.builtin.command: fail2ban-client reload
+  when: ph_written.results | selectattr('changed') | selectattr('item.path', 'match', '/etc/fail2ban/') | list | length > 0
+  tags: [ph_item]
+
+- name: "audit rules loaded"
+  ansible.builtin.command: augenrules --load
+  when: ph_written.results | selectattr('changed') | selectattr('item.path', 'match', '/etc/audit/') | list | length > 0
+  tags: [ph_item]

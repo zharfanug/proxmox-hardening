@@ -1,0 +1,17 @@
+# Harden Proxmox VE hosts, one node at a time, then report what still differs.
+# Never reboots. Turning on the Proxmox firewall is a playbook of its own.
+#   ansible-playbook -i <inventory> playbooks/harden.yml
+- name: Harden Proxmox VE hosts
+  hosts: all
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Apply
+      ansible.builtin.import_role:
+        name: hardening
+        tasks_from: apply
+
+- name: Check Proxmox VE hosts
+  ansible.builtin.import_playbook: check.yml

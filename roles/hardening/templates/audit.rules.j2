@@ -1,0 +1,12 @@
+## Changes to important files. File watches only: no syscall rules, and the
+## rules can be changed without a reboot.
+{% for key, paths in ph_audit_files.items() %}
+{% for p in paths %}
+-a always,exit -F arch=b64 -F path={{ p }} -F perm=wa -F key={{ key }}
+{% endfor %}
+{% endfor %}
+{% for key, paths in ph_audit_dirs.items() %}
+{% for p in paths %}
+-a always,exit -F arch=b64 -F dir={{ p }} -F perm=wa -F key={{ key }}
+{% endfor %}
+{% endfor %}

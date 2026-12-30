@@ -1,0 +1,9 @@
+# The check. apply.yml and firewall.yml are run by their own playbooks.
+- name: Detect
+  ansible.builtin.import_tasks: detect.yml
+- name: Files
+  ansible.builtin.import_tasks: files.yml
+- name: Read
+  ansible.builtin.import_tasks: read.yml
+- name: State
+  ansible.builtin.import_tasks: state.yml

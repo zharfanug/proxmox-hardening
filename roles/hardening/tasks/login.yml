@@ -1,0 +1,89 @@
+# SSH and PAM. A timer on the host undoes these changes, unless a new
+# login works: a mistake here can't lock anybody out.
+- name: No undo of an earlier run is waiting
+  ansible.builtin.command: systemctl is-active ph-undo.timer ph-undo.service
+  register: ph_undo_active
+  changed_when: false
+  failed_when: "'active' in ph_undo_active.stdout_lines or 'activating' in ph_undo_active.stdout_lines"
+
+- name: Prepare the undo
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      umask 077
+      d=/var/lib/ph-undo; f=/etc/ssh/sshd_config.d/10-hardening.conf
+      rm -rf $d; mkdir $d
+      if [ -e $f ]; then cp -p $f $d/sshd.conf; fi
+      tar -C / -cpf $d/pam.tar etc/pam.d etc/security/faillock.conf var/lib/pam
+      cat > $d/undo.sh <<EOF
+      if [ -e $d/sshd.conf ]; then cp -p $d/sshd.conf $f; else rm -f $f; fi
+      tar -C / -xpf $d/pam.tar
+      systemctl reload ssh.service
+      logger -t proxmox-hardening "SSH and login changes undone: no new login worked"
+      EOF
+      systemd-run --quiet --unit=ph-undo --on-active={{ ph_undo_after }} --timer-property=AccuracySec=1s /bin/sh $d/undo.sh
+  changed_when: false
+
+- name: Change SSH and login
+  block:
+    - name: "file"
+      ansible.builtin.template:
+        src: sshd.conf.j2
+        dest: /etc/ssh/sshd_config.d/10-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+      register: ph_sshd_file
+      loop: [/etc/ssh/sshd_config.d/10-hardening.conf]
+      tags: [ph_item]
+
+    - name: SSH settings are valid
+      ansible.builtin.command: sshd -t
+      changed_when: false
+
+    - name: "ssh reloaded"
+      ansible.builtin.systemd_service:
+        name: ssh.service
+        state: reloaded
+      when: ph_sshd_file is changed
+      tags: [ph_item]
+
+    - name: "login"
+      ansible.builtin.lineinfile:
+        path: /etc/security/faillock.conf
+        regexp: '^\s*#?\s*{{ item.key }}\s*='
+        line: "{{ item.key }} = {{ item.value }}"
+      loop: "{{ ph_faillock | dict2items }}"
+      loop_control:
+        label: "faillock {{ item.key }} = {{ item.value }}"
+      tags: [ph_item]
+
+    # Files changed by hand are left alone (no --force); the check reports it.
+    - name: "login modules (PAM)"
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          before=$(cat /etc/pam.d/common-* | sha256sum)
+          DEBIAN_FRONTEND=noninteractive pam-auth-update --enable pwquality faillock faillock_notify pwhistory
+          [ "$before" = "$(cat /etc/pam.d/common-* | sha256sum)" ] || echo changed
+      register: ph_pam_res
+      changed_when: "'changed' in ph_pam_res.stdout_lines"
+      tags: [ph_item]
+  rescue:
+    - name: Undo now
+      ansible.builtin.shell: systemctl stop ph-undo.timer; sh /var/lib/ph-undo/undo.sh; rm -rf /var/lib/ph-undo
+      changed_when: true
+    - name: Stop
+      ansible.builtin.fail:
+        msg: "SSH and login changes failed and were undone: {{ ansible_failed_result.msg | default('') }}"
+
+- name: Close the connection
+  ansible.builtin.meta: reset_connection
+
+- name: "Log in again (if this fails, the host undoes the change by itself after {{ ph_undo_after }})"
+  ansible.builtin.command: "true"
+  changed_when: false
+
+- name: New login works, keep the changes
+  ansible.builtin.shell: systemctl stop ph-undo.timer && rm -rf /var/lib/ph-undo
+  changed_when: false

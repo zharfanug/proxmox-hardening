@@ -1,0 +1,10 @@
+# Report what differs from the hardened state. Changes nothing (check mode).
+#   ansible-playbook -i <inventory> playbooks/check.yml
+- name: Check Proxmox VE hosts
+  hosts: all
+  gather_facts: false
+  become: true
+  check_mode: true
+  diff: false
+  roles:
+    - hardening

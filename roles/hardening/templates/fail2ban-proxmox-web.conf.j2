@@ -1,0 +1,4 @@
+# Failed logins of the Proxmox VE web interface and API.
+[Definition]
+failregex = authentication failure; rhost=<HOST> user=\S* msg=
+journalmatch = _SYSTEMD_UNIT=pvedaemon.service

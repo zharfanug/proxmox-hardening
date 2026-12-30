@@ -1,0 +1,23 @@
+[DEFAULT]
+# 1 hour, doubled for every further ban, at most 7 days.
+bantime = 1h
+bantime.increment = true
+bantime.factor = 1
+bantime.rndtime = 30m
+bantime.maxtime = 7d
+findtime = 10m
+maxretry = 5
+# Cluster nodes are never banned.
+ignoreip = {{ (['127.0.0.1/8', '::1/128'] + ph_cluster_ips + ph_fail2ban_ignoreip) | join(' ') }}
+backend = systemd
+banaction = nftables-allports[blocktype=drop]
+banaction_allports = nftables-allports[blocktype=drop]
+protocol = tcp,udp
+
+[sshd]
+enabled = true
+mode = aggressive
+
+[proxmox-web]
+enabled = true
+filter = proxmox-web

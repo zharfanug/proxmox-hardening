@@ -1,0 +1,59 @@
+# Packages, and the hardening's own files (content, owner, mode).
+- name: "package"
+  ansible.builtin.assert:
+    that: true
+    quiet: true
+  changed_when: not item.ph_exists
+  loop: "{{ ph_items }}"
+  vars:
+    ph_items: >-
+      {%- set out = [] -%}
+      {%- for p in ph_packages -%}
+      {%- set _ = out.append({'name': p, 'ph_exists': p in ph_installed}) -%}
+      {%- endfor -%}
+      {{ out }}
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [ph_item]
+
+- name: Look at the files
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    get_checksum: false
+  loop: "{{ ph_files_all }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: ph_files_stat
+
+- name: "file"
+  ansible.builtin.assert:
+    that: true
+    quiet: true
+  changed_when: true
+  loop: "{{ ph_files_stat.results | rejectattr('stat.exists') | map(attribute='item') | map('combine', {'ph_exists': false}) | list }}"
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [ph_item]
+
+- name: "file"
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.path }}"
+    owner: root
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode | default('0644') }}"
+  loop: "{{ ph_files_stat.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [ph_item]
+
+- name: "mode"
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop: "{{ ph_modes }}"
+  loop_control:
+    label: "{{ item.path }} {{ item.mode }}"
+  tags: [ph_item]

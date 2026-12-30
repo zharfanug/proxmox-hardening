@@ -1,0 +1,91 @@
+# Compare the running state (read.yml) with vars/main.yml.
+- name: "ssh"
+  ansible.builtin.assert:
+    that: true
+    quiet: true
+  changed_when: ph_is != item.value
+  vars:
+    ph_raw: "{{ ph_state.sshd | regex_search('(?m)^' ~ (item.key | lower) ~ ' (.*)$', '\\1') | default(['?'], true) | first }}"
+    ph_is: "{{ ph_sshd_alias[ph_raw] | default(ph_raw) }}"
+  loop: "{{ ph_sshd | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}: {{ ph_is }}, wanted {{ item.value }}"
+  tags: [ph_item]
+
+- name: "sysctl"
+  ansible.builtin.assert:
+    that: true
+    quiet: true
+  changed_when: ph_is != (item.value | string)
+  vars:
+    ph_is: "{{ ph_state.sysctl | regex_search('(?m)^' ~ (item.key | regex_escape) ~ ' = (.*)$', '\\1') | default(['?'], true) | first }}"
+  loop: "{{ ph_sysctl_all | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}: {{ ph_is }}, wanted {{ item.value }}"
+  tags: [ph_item]
+
+- name: "module"
+  ansible.builtin.assert:
+    that: true
+    quiet: true
+  changed_when: ph_loaded or not ph_blocked
+  vars:
+    ph_m: "{{ item | replace('-', '_') }}"
+    ph_blocked: "{{ ph_state.modprobe is search('(?m)^install ' ~ ph_m ~ ' /bin/(false|true)') }}"
+    ph_loaded: "{{ ph_m in ph_state.loaded.splitlines() }}"
+  loop: "{{ ph_modules }}"
+  loop_control:
+    label: "{{ item }}: {{ 'loaded' if ph_loaded else 'blocked' if ph_blocked else 'can be loaded' }}"
+  tags: [ph_item]
+
+- name: "login"
+  ansible.builtin.assert:
+    that: true
+    quiet: true
+  changed_when: ph_state[item.file | basename] is not search('(?m)^[^#]*' ~ (item.module | regex_escape))
+  loop: "{{ ph_pam }}"
+  loop_control:
+    label: "{{ item.module }} in {{ item.file }}"
+  tags: [ph_item]
+
+- name: "login"
+  ansible.builtin.assert:
+    that: true
+    quiet: true
+  changed_when: ph_is != item.value
+  vars:
+    ph_is: "{{ ph_state.faillock | regex_search('(?m)^\\s*' ~ item.key ~ '\\s*=\\s*(\\S+)', '\\1') | default(['not set'], true) | first }}"
+  loop: "{{ ph_faillock | dict2items }}"
+  loop_control:
+    label: "faillock {{ item.key }}: {{ ph_is }}, wanted {{ item.value }}"
+  tags: [ph_item]
+
+- name: "service"
+  ansible.builtin.assert:
+    that: true
+    quiet: true
+  changed_when: ph_is != 'enabled active'
+  vars:
+    ph_is: "{{ ph_state.units | regex_search('(?m)^' ~ (item | regex_escape) ~ ' (.*)$', '\\1') | default(['?'], true) | first }}"
+  loop: "{{ ph_units_active }}"
+  loop_control:
+    label: "{{ item }}: {{ ph_is }}"
+  tags: [ph_item]
+
+- name: "host"
+  ansible.builtin.assert:
+    that: true
+    quiet: true
+  changed_when: not item.good
+  loop:
+    - {name: root has an SSH key, good: "{{ ph_state.rootkeys | int > 0 }}"}
+    - name: SSH prefers a post-quantum key exchange
+      good: "{{ (ph_state.sshd | regex_search('(?m)^kexalgorithms ([^,\\s]+)', '\\1') | default([''], true) | first) in ph_sshd_pq_kex }}"
+    - {name: AppArmor is on, good: "{{ ph_state.apparmor == 'Y' }}"}
+    - {name: CPU mitigations are on, good: "{{ ph_state.cmdline is not search('mitigations=off|nopti|nospectre|spectre_v2=off') }}"}
+    - {name: clock is synchronized, good: "{{ ph_state.ntp is search('Leap status\\s*:\\s*Normal') }}"}
+    - {name: no automatic installation of updates, good: "{{ ph_state.autoupdate is not search('\"[1-9]') }}"}
+    - {name: Proxmox firewall is on, good: "{{ ph_state.firewall is search('Status: enabled') }}", ph_optional: true}
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [ph_item]

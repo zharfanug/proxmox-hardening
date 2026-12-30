@@ -1,0 +1,6 @@
+# Addresses fail2ban never bans, besides localhost and the cluster nodes.
+ph_fail2ban_ignoreip: []
+
+# playbooks/firewall.yml only: networks allowed to reach SSH, the web
+# interface and the consoles, besides the node's own network.
+ph_firewall_management: []

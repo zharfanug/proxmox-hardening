@@ -1,0 +1,37 @@
+# What the host is and has. Read-only commands: they also run in check mode.
+- name: Proxmox VE version
+  ansible.builtin.command: pveversion
+  register: ph_pveversion
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Only Proxmox VE 9
+  ansible.builtin.assert:
+    that: ph_pveversion.stdout | default('') is match('pve-manager/9\.')
+    fail_msg: "Proxmox VE 9 is needed, found: {{ ph_pveversion.stdout | default('none', true) }}"
+    quiet: true
+
+- name: Installed packages
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, -f, '${db:Status-Status} ${Package}\n']
+  register: ph_dpkg
+  changed_when: false
+  check_mode: false
+
+- name: Cluster members
+  ansible.builtin.command: cat /etc/pve/.members
+  register: ph_members
+  changed_when: false
+  check_mode: false
+
+- name: Facts for the checks
+  ansible.builtin.set_fact:
+    ph_installed: "{{ ph_dpkg.stdout_lines | select('match', '^installed ') | map('regex_replace', '^installed ', '') | list }}"
+    ph_cluster_ips: "{{ (ph_members.stdout | from_json).nodelist | default({}) | dict2items | map(attribute='value')
+                        | selectattr('ip', 'defined') | map(attribute='ip') | sort | list }}"
+
+- name: Settings for this host
+  ansible.builtin.set_fact:
+    ph_sysctl_all: "{{ ph_sysctl | combine({} if 'kdump-tools' in ph_installed else ph_sysctl_no_kdump) }}"
+    ph_files_all: "{{ ph_files + (ph_files_sudo if 'sudo' in ph_installed else []) }}"

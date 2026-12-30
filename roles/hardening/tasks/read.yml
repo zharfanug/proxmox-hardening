@@ -1,0 +1,29 @@
+# What is in effect now, whichever file it comes from.
+- name: Read the running state
+  ansible.builtin.shell:
+    cmd: "{{ item.cmd }}"
+  loop:
+    - {name: sshd, cmd: sshd -T}
+    - {name: sysctl, cmd: "sysctl -e {{ ph_sysctl_all.keys() | join(' ') }}"}
+    - {name: modprobe, cmd: modprobe --showconfig}
+    - {name: loaded, cmd: "cut -d' ' -f1 /proc/modules"}
+    - {name: cmdline, cmd: cat /proc/cmdline}
+    - {name: apparmor, cmd: cat /sys/module/apparmor/parameters/enabled || true}
+    - {name: faillock, cmd: cat /etc/security/faillock.conf}
+    - {name: common-auth, cmd: cat /etc/pam.d/common-auth}
+    - {name: common-account, cmd: cat /etc/pam.d/common-account}
+    - {name: common-password, cmd: cat /etc/pam.d/common-password}
+    - {name: units, cmd: "for u in {{ ph_units_active | join(' ') }}; do echo $u $(systemctl is-enabled $u 2>/dev/null) $(systemctl is-active $u); done"}
+    - {name: autoupdate, cmd: apt-config dump APT::Periodic::Unattended-Upgrade}
+    - {name: rootkeys, cmd: "grep -cE '^[^#]*(ssh-|ecdsa-|sk-)' /root/.ssh/authorized_keys || true"}
+    - {name: firewall, cmd: pve-firewall status}
+    - {name: ntp, cmd: chronyc -n tracking || true}
+  loop_control:
+    label: "{{ item.name }}"
+  register: ph_state_res
+  changed_when: false
+  check_mode: false
+
+- name: Running state by name
+  ansible.builtin.set_fact:
+    ph_state: "{{ dict(ph_state_res.results | map(attribute='item.name') | zip(ph_state_res.results | map(attribute='stdout'))) }}"

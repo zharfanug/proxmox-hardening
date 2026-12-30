@@ -1,0 +1,4 @@
+# Kernel settings. Forwarding, rp_filter, IPv6 and SysRq keep the Proxmox defaults.
+{% for k, v in ph_sysctl_all.items() %}
+{{ k }} = {{ v }}
+{% endfor %}

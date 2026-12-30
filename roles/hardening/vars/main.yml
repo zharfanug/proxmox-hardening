@@ -1,0 +1,108 @@
+# The hardened state. Every value here is checked by tasks/*.yml.
+
+# cracklib-runtime: the dictionary of pwquality; without it every new password is refused.
+ph_packages: [chrony, apparmor, fail2ban, python3-systemd, libpam-pwquality, cracklib-runtime, auditd]
+
+# Files of the hardening (templates/<src>).
+ph_files:
+  - {path: /etc/ssh/sshd_config.d/10-hardening.conf, src: sshd.conf.j2}
+  - {path: /etc/sysctl.d/60-hardening.conf, src: sysctl.conf.j2}
+  - {path: /etc/modprobe.d/60-hardening.conf, src: modprobe.conf.j2}
+  - {path: /etc/security/limits.d/50-hardening.conf, src: limits.conf.j2}
+  - {path: /etc/security/pwquality.conf.d/50-hardening.conf, src: pwquality.conf.j2}
+  - {path: /etc/profile.d/50-tmout.sh, src: tmout.sh.j2}
+  - {path: /etc/cron.allow, src: cron.allow.j2, group: crontab, mode: "0640"}
+  - {path: /etc/fail2ban/jail.d/hardening.conf, src: fail2ban-jail.conf.j2}
+  - {path: /etc/fail2ban/filter.d/proxmox-web.conf, src: fail2ban-proxmox-web.conf.j2}
+  - {path: /etc/audit/rules.d/50-hardening.rules, src: audit.rules.j2, mode: "0640"}
+  - {path: /usr/share/pam-configs/faillock, src: pam-faillock.j2}
+  - {path: /usr/share/pam-configs/faillock_notify, src: pam-faillock-notify.j2}
+  - {path: /usr/share/pam-configs/pwhistory, src: pam-pwhistory.j2}
+# Only on hosts with sudo (Proxmox VE doesn't install it).
+ph_files_sudo:
+  - {path: /etc/sudoers.d/50-hardening, src: sudoers.j2, mode: "0440"}
+  - {path: /etc/logrotate.d/sudo-log, src: logrotate-sudo.j2}
+
+# SSH, compared with what sshd really uses (sshd -T). Root keeps logging in
+# by key: cluster nodes need it. Forwarding stays: live migration uses it.
+ph_sshd:
+  PermitRootLogin: prohibit-password
+  PasswordAuthentication: "no"
+  KbdInteractiveAuthentication: "no"
+  PermitEmptyPasswords: "no"
+  X11Forwarding: "no"
+  MaxAuthTries: "4"
+  LoginGraceTime: "60"
+  MaxStartups: "10:30:60"
+  ClientAliveInterval: "300"
+  ClientAliveCountMax: "3"
+# sshd -T prints this older name for prohibit-password.
+ph_sshd_alias: {without-password: prohibit-password}
+# The first key exchange must be a post-quantum hybrid; classic ones stay.
+ph_sshd_pq_kex: [mlkem768x25519-sha256, sntrup761x25519-sha512, sntrup761x25519-sha512@openssh.com]
+
+# Forwarding, reverse path filter, IPv6 and SysRq keep the Proxmox defaults.
+ph_sysctl:
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.default.send_redirects: 0
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.secure_redirects: 0
+  net.ipv4.conf.default.secure_redirects: 0
+  net.ipv4.conf.all.accept_source_route: 0
+  net.ipv4.conf.default.accept_source_route: 0
+  net.ipv4.icmp_echo_ignore_broadcasts: 1
+  net.ipv4.icmp_ignore_bogus_error_responses: 1
+  net.ipv4.tcp_syncookies: 1
+  fs.suid_dumpable: 0
+  kernel.yama.ptrace_scope: 1
+  kernel.kptr_restrict: 2
+  net.core.bpf_jit_harden: 1
+  dev.tty.ldisc_autoload: 0
+# Not on hosts with kdump: it loads its kernel with kexec.
+ph_sysctl_no_kdump:
+  kernel.kexec_load_disabled: 1
+
+# Obsolete filesystems and protocols that must not load.
+ph_modules: [cramfs, freevxfs, hfs, hfsplus, jffs2, dccp, rds, tipc, firewire-core]
+
+ph_faillock: {deny: "5", unlock_time: "900"}
+ph_pam:
+  - {module: pam_pwquality.so, file: /etc/pam.d/common-password}
+  - {module: pam_faillock.so, file: /etc/pam.d/common-auth}
+  - {module: pam_faillock.so, file: /etc/pam.d/common-account}
+  - {module: pam_pwhistory.so, file: /etc/pam.d/common-password}
+
+# Undo SSH and login changes after this time, unless a new login works.
+ph_undo_after: 5min
+
+ph_modes:
+  - {path: /etc/crontab, mode: "0600"}
+  - {path: /etc/cron.d, mode: "0700"}
+  - {path: /etc/cron.hourly, mode: "0700"}
+  - {path: /etc/cron.daily, mode: "0700"}
+  - {path: /etc/cron.weekly, mode: "0700"}
+  - {path: /etc/cron.monthly, mode: "0700"}
+  - {path: /etc/cron.yearly, mode: "0700"}
+
+# pve-daily-update reports new updates; nothing installs them by itself.
+ph_units_active: [ssh.service, chrony.service, apparmor.service, pve-firewall.service, fail2ban.service,
+                  auditd.service, pve-daily-update.timer]
+
+# Files and folders whose changes are logged by auditd (no syscall rules).
+ph_audit_files:
+  identity: [/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow, /etc/security/opasswd, /etc/nsswitch.conf]
+  auth: [/etc/login.defs, /etc/sudoers]
+  network: [/etc/hosts, /etc/hostname]
+  startup: [/etc/crontab, /etc/default/grub]
+  preload: [/etc/ld.so.preload, /etc/ld.so.conf]
+  shell-startup: [/etc/profile, /etc/bash.bashrc, /etc/environment, /root/.bashrc, /root/.profile]
+ph_audit_dirs:
+  auth: [/etc/pam.d, /etc/security]
+  sshd: [/etc/ssh]
+  network: [/etc/network]
+  startup: [/etc/systemd, /etc/modprobe.d, /etc/modules-load.d, /etc/cron.d, /etc/cron.hourly,
+            /etc/cron.daily, /etc/cron.weekly, /etc/cron.monthly, /var/spool/cron]
+  apparmor: [/etc/apparmor.d]
+  fail2ban: [/etc/fail2ban]
+  audit-config: [/etc/audit]

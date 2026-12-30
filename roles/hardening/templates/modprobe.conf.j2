@@ -1,0 +1,5 @@
+# Obsolete filesystems and protocols cannot be loaded.
+{% for m in ph_modules %}
+install {{ m }} /bin/false
+blacklist {{ m }}
+{% endfor %}

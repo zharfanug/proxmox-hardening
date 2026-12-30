@@ -1,0 +1,4 @@
+# SSH: keys only, limits. Proxmox VE nodes log in to each other as root by key.
+{% for k, v in ph_sshd.items() %}
+{{ k }} {{ v }}
+{% endfor %}

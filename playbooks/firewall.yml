@@ -1,0 +1,13 @@
+# Optional: turn on the Proxmox firewall (it applies to the whole cluster).
+# Read docs/firewall.md first. Needs ph_firewall_management.
+#   ansible-playbook -i <inventory> playbooks/firewall.yml
+- name: Turn on the Proxmox firewall
+  hosts: all
+  any_errors_fatal: true
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Firewall
+      ansible.builtin.import_role:
+        name: hardening
+        tasks_from: firewall
